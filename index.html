@@ -1378,10 +1378,14 @@ async function beginOutput() {
     startGrade();
     setStatus(`坡度 ${gradePct > 0 ? "+" : ""}${gradePct}%`, "on");
     add("OK", `开始 坡度 ${gradePct}%`);
-  } else {
+  } else if (mode === "route") {
     if (!startRoute()) { running = false; $("btnStart").disabled = false; $("btnStop").disabled = true; return false; }
     setStatus(`路线 ${(route.total / 1000).toFixed(1)} km`, "on");
     add("OK", `开始 路线模拟 ${(route.total / 1000).toFixed(1)} km`);
+  } else {
+    /* FTP 模式：不预先启动任何周期命令，由 FTP 测试的状态机按阶段下发 */
+    setStatus("FTP 测试", "on");
+    add("OK", "开始骑行（FTP 测试将按阶段控制阻力）");
   }
   startTicker();
   return true;
