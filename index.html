@@ -113,6 +113,18 @@
   .planfoot{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--dim)}
   .planfoot .grow{flex:1}
 
+  /* FTP 阶段列表（渲染在训练计划区） */
+  .frow{display:flex;align-items:center;gap:10px;padding:8px 11px;margin-bottom:6px;
+        border-radius:9px;border:1px solid var(--line);background:var(--panel2);
+        font-size:12.5px;color:var(--dim);transition:.2s}
+  .frow.cur{border-color:rgba(34,211,238,.55);background:rgba(34,211,238,.10);color:var(--txt)}
+  .frow.done{opacity:.42}
+  .frow .fidx{font-family:var(--mono);font-size:11px;color:#5d6b7d;min-width:14px}
+  .frow .fnm{flex:1}
+  .frow .fval{font-family:var(--mono);font-size:12px;min-width:66px;text-align:right}
+  .frow .ftm{font-family:var(--mono);font-size:12px;min-width:54px;text-align:right}
+  .frow.cur .ftm{color:var(--accent);font-weight:700}
+
   /* FTP 测试 */
   .ftpbody{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 0 2px}
   .ftpstage{margin-top:12px;width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 13px}
@@ -338,6 +350,7 @@
       <button class="mini" id="btnPlanAdd">+ 添加一段</button>
       <button class="main" id="btnPlanStart" disabled>开始计划</button>
       <button class="stop" id="btnPlanStop" disabled>停止计划</button>
+      <button class="mini" id="btnPlanSkip" style="display:none">跳过本阶段</button>
       <span class="grow" style="flex:1"></span>
       <span id="planStatus"></span>
     </div>
@@ -1461,6 +1474,8 @@ function switchMode(m) {
   $("paneGrade").style.display = m === "grade" ? "block" : "none";
   $("paneRoute").style.display = m === "route" ? "block" : "none";
   $("paneFtp").style.display = m === "ftp" ? "block" : "none";
+  const acts = document.querySelector(".acts");
+  if (acts) acts.style.display = m === "ftp" ? "none" : "flex";
   renderPlan();
   add("INFO", "切换到 " + ({erg:"恒功率 ERG", grade:"坡度模拟", route:"路线模拟", ftp:"FTP 测试"})[m]);
   if (m === "route") {
@@ -1500,7 +1515,41 @@ function savePlan() {
   try { LS.setItem(PLAN_KEY, JSON.stringify(plan)); } catch (e) {}
 }
 
+/* 把 FTP 各阶段渲染到训练计划区 */
+function renderFtpPlan() {
+  const box = $("plist");
+  const stages = ftpRunning ? ftpStages : buildFtpStages();
+  const cur = ftpRunning ? ftpIdx : -1;
+  $("planTotal").textContent = stages.length + " 段";
+  box.innerHTML = stages.map((s, i) => {
+    const cls = "frow" + (i === cur ? " cur" : "") + (i < cur ? " done" : "");
+    const target = s.type === "erg" ? s.val + " W" : "坡度 " + s.val + "%";
+    const left = i === cur ? fmtShort(ftpLeftSec) : fmtShort(s.sec);
+    return `<div class="${cls}">
+      <span class="fidx">${i + 1}</span>
+      <span class="fnm">${s.name}</span>
+      <span class="fval">${target}</span>
+      <span class="ftm">${left}</span>
+    </div>`;
+  }).join("");
+
+  $("btnPlanAdd").style.display = "none";
+  $("btnPlanDemo").style.display = "none";
+  $("btnPlanClear").style.display = "none";
+  $("btnPlanStart").style.display = "none";
+  $("btnPlanStop").style.display = "none";
+  $("btnPlanSkip").style.display = ftpRunning ? "" : "none";
+  $("planStatus").textContent = ftpRunning
+    ? `第 ${ftpIdx + 1}/${ftpStages.length} 段 · ${ftpStages[ftpIdx].name}`
+    : "点上方「开始测试」启动";
+
+}
+
 function renderPlan() {
+  if (mode === "ftp") { renderFtpPlan(); return; }
+  $("btnPlanSkip").style.display = "none";
+  ["btnPlanAdd", "btnPlanDemo", "btnPlanClear", "btnPlanStart", "btnPlanStop"]
+    .forEach(id => { const el = $(id); if (el) el.style.display = ""; });
   const box = $("plist");
   box.innerHTML = "";
   if (!plan.length) {
@@ -1561,6 +1610,7 @@ $("btnPlanDemo").onclick = () => {
 $("btnPlanClear").onclick = () => { plan = []; savePlan(); renderPlan(); };
 
 $("btnPlanStart").onclick = () => startPlan();
+$("btnPlanSkip").onclick = () => ftpSkipNow();
 $("btnPlanStop").onclick = () => { stopPlan(false); add("OK", "训练计划已停止"); };
 
 async function startPlan() {
@@ -1659,6 +1709,33 @@ function askConfirm(title, body) {
     $("askCancel").onclick = () => done(false);
     $("askModal").onclick = ev => { if (ev.target === $("askModal")) done(false); };
   });
+}
+
+/* 刷新页面后，如果后端还连着设备，直接把前端状态恢复过来，
+   否则 TRAINER_ADDR 为空会导致所有按钮 disabled（表现为"点了没反应"） */
+async function restoreConnection() {
+  if (!NATIVE) return;
+  try {
+    const st = await fetch("/api/ble/status", { cache: "no-store" }).then(r => r.json());
+    if (!st || !st.ok || !Array.isArray(st.devices)) return;
+    const online = st.devices.filter(d => d.connected);
+    if (!online.length) return;
+
+    const tr = online.find(d => /26863|magene|t110|t200/i.test(d.name || "")) || online[0];
+    TRAINER_ADDR = tr.address;
+    trainerName = tr.name || tr.address;
+    renderDevices();
+    $("btnStart").disabled = false;
+    $("btnFtpStart").disabled = false;
+    $("btnPlanStart").disabled = !plan.length || !isConnected();
+    openEvents();
+    await listenAll();
+    setStatus("已就绪", "on");
+    add("OK", "已恢复连接：" + trainerName + "（服务端仍连着，无需重新搜索）");
+    tip("已恢复与 " + trainerName + " 的连接，可以直接点「开始」或「开始测试」。");
+  } catch (e) {
+    add("INFO", "恢复连接检查失败：" + ((e && e.message) || e));
+  }
 }
 
 let ftpRunning = false;
@@ -1783,6 +1860,7 @@ function updateFtpUI() {
   $("ftpBarFill").style.width = Math.min(100, Math.max(0, pct)) + "%";
   $("ftpStageNote").innerHTML = s.note +
     (s.main ? `　<span style="color:var(--accent);font-weight:600">实时平均 ${ftpLiveAvg()}</span>` : "");
+  renderFtpPlan();
   if (!s.main) {
     tip(`<b>${s.name}</b>（${fmtShort(ftpLeftSec)} 剩余）：${s.note}`);
   }
@@ -1846,6 +1924,7 @@ function finishFtpTest() {
   $("btnFtpStop").disabled = true;
   $("btnPlanStart").disabled = !plan.length || !isConnected();
 
+  stopAll(false);          // 测试跑完自动结束骑行（结算记录）
   if (ftpResult && ftpResult.ftp > 0) {
     add("OK", `FTP 测试完成：主项目平均 ${Math.round(ftpResult.avg)} W（${ftpResult.n} 秒有效）`);
     showFtpResult();
@@ -1883,8 +1962,10 @@ $("btnFtpStart").onclick = () => startFtpTest();
 
 $("btnFtpStop").onclick = () => {
   if (!ftpRunning) return;
-  askConfirm("停止测试", "本次测试结果不会保存，确定停止？").then(v => {
-    if (v) stopFtpTest(false);
+  askConfirm("停止测试", "本次测试结果不会保存，并结束本次骑行，确定停止？").then(v => {
+    if (!v) return;
+    stopFtpTest(false);
+    stopAll(false);
   });
 };
 
@@ -2941,6 +3022,7 @@ function drawSeries(cv, series) {
   add("INFO", `资料：${profile.weight} kg，FTP ${profile.ftp} W　历史记录 ${loadRides().length} 条`);
   if (getSavedDevices().trainer) add("INFO", "已记住上次的骑行台，点「连接」可直接重连，无需再搜索");
   add("INFO", "页面就绪。先连接骑行台。");
+  await restoreConnection();
   offerRecovery();
   window.addEventListener("resize", () => drawChart());
   drawChart();
