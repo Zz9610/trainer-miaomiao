@@ -24,3 +24,6 @@ Thumbs.db
 # 编辑器
 .vscode/
 .idea/
+
+# 分析/校验临时产物
+_work/
