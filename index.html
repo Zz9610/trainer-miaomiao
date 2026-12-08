@@ -65,7 +65,9 @@
   #chart2{width:100%;height:80px;display:block;margin-top:2px}
 
   /* 模式 + 控制 */
-  .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+  .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+  .ftpctl{display:inline-flex;align-items:center;gap:6px}
+  .ftpctl .mini{padding:3px 8px;font-size:11.5px}
   .tab{padding:11px;text-align:center;border-radius:13px;border:1px solid var(--line);
        background:var(--panel);color:var(--dim);cursor:pointer;font-weight:600;transition:.15s;font-size:14px}
   .tab.sel{background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.55);color:var(--accent)}
@@ -189,6 +191,7 @@
   .hbtns{display:flex;gap:10px;margin-top:12px}
 
   @media(max-width:600px){
+  .tabs{grid-template-columns:repeat(2,1fr)}
     .data{grid-template-columns:1fr 1fr}
     .cell:first-child{grid-column:1/-1}
     .cell .v{font-size:44px}
@@ -256,6 +259,7 @@
     <div class="tab sel" id="tabErg">恒功率 ERG<small>踩快踩慢，功率恒定</small></div>
     <div class="tab" id="tabGrade">坡度模拟<small>上坡更重，下坡更轻</small></div>
     <div class="tab" id="tabRoute">路线模拟<small>用 FIT 轨迹还原真实路感</small></div>
+    <div class="tab" id="tabFtp">FTP 测试<small>20 分钟全力 × 0.95</small></div>
   </div>
 
   <div class="panel">
@@ -283,6 +287,37 @@
       <canvas id="routeChart"></canvas>
       <div id="routeNow" style="color:var(--dim);font-size:12.5px;font-family:var(--mono);margin-top:2px">—</div>
     </div>
+
+    <div id="paneFtp" style="display:none">
+      <div class="rowof">
+        <span class="lbl">当前 FTP</span>
+        <span class="bigval" id="ftpCur">220<span class="u"> W</span></span>
+      </div>
+      <div style="font-size:12.5px;color:var(--dim);line-height:1.75;margin:8px 0 12px">
+        暖身 20 分 → 冲刺 1 分 ×3 → 恢复 5 分 →
+        <b style="color:var(--txt)">主项目 20 分（全力）</b> → 缓和 10 分。<br>
+        结束后按「主项目平均功率 × 0.95」计算新 FTP。
+      </div>
+      <div class="row">
+        <button class="main" id="btnFtpStart" disabled>开始测试</button>
+        <button class="stop" id="btnFtpStop" disabled>停止测试</button>
+        <button class="mini" id="btnFtpInfo">流程说明</button>
+      </div>
+      <div class="ftpstage" id="ftpStage" style="display:none">
+        <div class="ftpstage-h">
+          <span id="ftpStageName">—</span>
+          <span class="ftpctl">
+            <button class="mini" id="ftpMinus" title="本阶段剩余时间 −1 分钟">−1 分</button>
+            <button class="mini" id="ftpPlus" title="本阶段剩余时间 +1 分钟">+1 分</button>
+            <button class="mini" id="ftpSkip" title="直接进入下一阶段">跳过</button>
+            <span id="ftpStageLeft" class="mono">--:--</span>
+          </span>
+        </div>
+        <div class="ftpbar"><i id="ftpBarFill"></i></div>
+        <div class="ftpstage-note" id="ftpStageNote"></div>
+      </div>
+    </div>
+
     <div class="acts">
       <button class="main" id="btnStart" disabled>开始</button>
       <button class="stop" id="btnStop" disabled>结束骑行</button>
@@ -305,25 +340,6 @@
       <button class="stop" id="btnPlanStop" disabled>停止计划</button>
       <span class="grow" style="flex:1"></span>
       <span id="planStatus"></span>
-    </div>
-  </div>
-
-  <div class="plan" id="ftpCard">
-    <div class="planhead">
-      <span class="t">FTP 测试</span>
-      <span class="grow" style="flex:1"></span>
-      <span style="font-size:12px;color:var(--dim)">20 分钟全力 × 0.95</span>
-      <button class="mini" id="btnFtpInfo">流程说明</button>
-    </div>
-    <div class="ftpbody">
-      <span style="font-size:12.5px;color:var(--dim)">按标准流程测一次，用主项目 20 分钟的平均功率推算 FTP。</span>
-      <button class="main" id="btnFtpStart" disabled>开始测试</button>
-      <button class="stop" id="btnFtpStop" disabled>停止测试</button>
-      <div class="ftpstage" id="ftpStage" style="display:none">
-        <div class="ftpstage-h"><span id="ftpStageName">—</span><span id="ftpStageLeft" class="mono">--:--</span></div>
-        <div class="ftpbar"><i id="ftpBarFill"></i></div>
-        <div class="ftpstage-note" id="ftpStageNote"></div>
-      </div>
     </div>
   </div>
 
@@ -1411,6 +1427,7 @@ function sendGrade() {
 $("tabErg").onclick = () => switchMode("erg");
 $("tabGrade").onclick = () => switchMode("grade");
 $("tabRoute").onclick = () => switchMode("route");
+$("tabFtp").onclick = () => switchMode("ftp");
 function switchMode(m) {
   if (mode === m) return;
   if (ftpRunning) {
@@ -1428,14 +1445,19 @@ function switchMode(m) {
   $("tabErg").classList.toggle("sel", m === "erg");
   $("tabGrade").classList.toggle("sel", m === "grade");
   $("tabRoute").classList.toggle("sel", m === "route");
+  $("tabFtp").classList.toggle("sel", m === "ftp");
   $("paneErg").style.display = m === "erg" ? "block" : "none";
   $("paneGrade").style.display = m === "grade" ? "block" : "none";
   $("paneRoute").style.display = m === "route" ? "block" : "none";
+  $("paneFtp").style.display = m === "ftp" ? "block" : "none";
   renderPlan();
-  add("INFO", "切换到 " + ({erg:"恒功率 ERG", grade:"坡度模拟", route:"路线模拟"})[m]);
+  add("INFO", "切换到 " + ({erg:"恒功率 ERG", grade:"坡度模拟", route:"路线模拟", ftp:"FTP 测试"})[m]);
   if (m === "route") {
     drawRoute();
     tip(route ? "路线已载入，点「开始」即可跟着轨迹骑。" : "路线模式：先点「选择 FIT / GPX 文件」导入一条轨迹。");
+  } else if (m === "ftp") {
+    $("ftpCur").innerHTML = Math.max(50, Number(profile.ftp) || 220) + '<span class="u"> W</span>';
+    tip("FTP 测试：按标准流程走一遍，结束后用「主项目平均功率 × 0.95」推算 FTP。");
   } else {
     tip(m === "erg" ? "恒功率模式：踩快踩慢，骑行台把功率稳在目标值。" : "坡度模式：模拟上下坡，踩踏越用力阻力越明显。");
   }
@@ -1688,7 +1710,32 @@ function finishFtpMain() {
   const dN = stat.p.n - (ftpBase ? ftpBase.n : 0);
   const avg = dN > 0 ? dSum / dN : 0;
   ftpResult = { avg, ftp: Math.round(avg * 0.95), n: dN };
-  add("OK", `主项目平均 ${Math.round(avg)} W → FTP ${ftpResult.ftp} W`);
+  if (dN < 60) {
+    add("ERR", `主项目只采集到 ${dN} 秒（跳过了？），样本不足，结果仅供参考`);
+    ftpResult.weak = true;
+  } else {
+    add("OK", `主项目平均 ${Math.round(avg)} W → FTP ${ftpResult.ftp} W`);
+  }
+}
+
+/* 调整当前阶段剩余时间（+/- 分钟） */
+function ftpAdjust(deltaSec) {
+  if (!ftpRunning) return;
+  const before = ftpLeftSec;
+  ftpLeftSec = Math.max(1, ftpLeftSec + deltaSec);
+  if (ftpLeftSec === before) return;
+  if (ftpLeftSec > ftpStageTotal) ftpStageTotal = ftpLeftSec;   // 延长时同步基准
+  updateFtpUI();
+  add("INFO", `本阶段剩余时间调整为 ${fmtShort(ftpLeftSec)}`);
+}
+
+/* 直接跳到下一阶段 */
+function ftpSkipNow() {
+  if (!ftpRunning || ftpSwitching) return;
+  const s = ftpStages[ftpIdx];
+  add("INFO", "跳过阶段：" + (s ? s.name : ""));
+  ftpSwitching = true;
+  nextFtpStage().finally(() => { ftpSwitching = false; });
 }
 
 function ftpLiveAvg() {
@@ -1714,6 +1761,7 @@ function updateFtpUI() {
 async function startFtpTest() {
   if (ftpRunning || planRunning) return;
   if (!isConnected()) { tip("先连接骑行台。"); return; }
+  if (mode !== "ftp") switchMode("ftp");
   const mins = ftpTotalMin();
   const ok = confirm(
     `FTP 测试流程（约 ${mins} 分钟）\n\n` +
@@ -1783,12 +1831,20 @@ function showFtpResult() {
     `<div>主项目平均<b>${Math.round(ftpResult.avg)} W</b></div>` +
     `<div>有效采样<b>${ftpResult.n} 秒</b></div>` +
     `<div>原 FTP<b>${oldFtp} W（${sign}${diff}）</b></div>`;
+  if (ftpResult.weak) {
+    $("ftpResultDetail").innerHTML +=
+      `<div style="grid-column:1/-1;color:var(--warn);font-size:12px">主项目采样不足 60 秒，结果不可靠</div>`;
+  }
   $("ftpResultModal").classList.add("show");
 }
 
 $("btnFtpInfo").onclick = () => $("ftpInfoModal").classList.add("show");
 $("ftpInfoClose").onclick = () => $("ftpInfoModal").classList.remove("show");
 $("ftpInfoModal").onclick = ev => { if (ev.target === $("ftpInfoModal")) $("ftpInfoModal").classList.remove("show"); };
+
+$("ftpMinus").onclick = () => ftpAdjust(-60);
+$("ftpPlus").onclick = () => ftpAdjust(60);
+$("ftpSkip").onclick = () => ftpSkipNow();
 
 $("btnFtpStart").onclick = () => startFtpTest();
 
