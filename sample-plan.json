@@ -1,0 +1,11 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "示例：渐进三步",
+  "mode": "erg",
+  "segments": [
+    { "min": 5, "val": 90 },
+    { "min": 10, "val": 130 },
+    { "min": 5, "val": 160 }
+  ]
+}

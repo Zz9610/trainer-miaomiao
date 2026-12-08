@@ -342,8 +342,11 @@
       <span class="t">训练计划</span>
       <span class="grow" style="flex:1"></span>
       <span id="planTotal" style="font-size:12px;color:var(--dim)">0 段</span>
+      <button class="mini" id="btnPlanImport">导入</button>
+      <button class="mini" id="btnPlanExport">导出</button>
       <button class="mini" id="btnPlanDemo">示例</button>
       <button class="mini" id="btnPlanClear">清空</button>
+      <input type="file" id="planFile" accept=".json,.txt,application/json" style="display:none">
     </div>
     <div class="plist" id="plist"></div>
     <div class="planfoot">
@@ -1579,6 +1582,8 @@ function renderFtpPlan() {
   $("btnPlanAdd").style.display = "none";
   $("btnPlanDemo").style.display = "none";
   $("btnPlanClear").style.display = "none";
+  $("btnPlanImport").style.display = "none";
+  $("btnPlanExport").style.display = "none";
   $("btnPlanStart").style.display = "none";
   $("btnPlanStop").style.display = "none";
   $("btnPlanSkip").style.display = ftpRunning ? "" : "none";
@@ -1591,7 +1596,8 @@ function renderFtpPlan() {
 function renderPlan() {
   if (mode === "ftp") { renderFtpPlan(); return; }
   $("btnPlanSkip").style.display = "none";
-  ["btnPlanAdd", "btnPlanDemo", "btnPlanClear", "btnPlanStart", "btnPlanStop"]
+  ["btnPlanAdd", "btnPlanDemo", "btnPlanClear", "btnPlanStart", "btnPlanStop",
+   "btnPlanImport", "btnPlanExport"]
     .forEach(id => { const el = $(id); if (el) el.style.display = ""; });
   const box = $("plist");
   box.innerHTML = "";
@@ -1651,6 +1657,96 @@ $("btnPlanDemo").onclick = () => {
   add("INFO", "已载入示例计划（" + (mode === "erg" ? "ERG" : "坡度") + "）");
 };
 $("btnPlanClear").onclick = () => { plan = []; savePlan(); renderPlan(); };
+
+/* ---------- 训练计划导入 / 导出 ---------- */
+function planExportData() {
+  return {
+    format: "trainer-miaomiao.plan",
+    version: 1,
+    name: "训练计划",
+    mode: mode === "erg" ? "erg" : "grade",     // ftp 模式导出按 erg
+    exportedAt: new Date().toISOString(),
+    segments: plan.map(s => ({ min: s.min, val: s.val })),
+  };
+}
+
+$("btnPlanExport").onclick = () => {
+  if (mode === "ftp") { tip("FTP 测试模式下没有可导出的训练计划。"); return; }
+  if (!plan.length) { tip("还没有段落可导出。先点「+ 添加一段」或「示例」。"); return; }
+  try {
+    const data = planExportData();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "plan-" + new Date().toISOString().slice(0, 10) + "-" + mode + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    add("OK", `已导出训练计划（${plan.length} 段，${mode === "erg" ? "ERG 功率" : "坡度"}）`);
+    tip(`已导出 ${plan.length} 段。文件里带模式信息，别人导入后会自动切到对应模式。`);
+  } catch (e) {
+    add("ERR", "导出失败：" + ((e && e.message) || e));
+  }
+};
+
+$("btnPlanImport").onclick = () => {
+  if (planRunning) { tip("训练计划运行中，先停止计划再导入。"); return; }
+  if (ftpRunning) { tip("FTP 测试进行中，先停止测试再导入。"); return; }
+  if (running) { tip("骑行进行中，先结束骑行再导入。"); return; }
+  $("planFile").click();
+};
+
+$("planFile").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  await importPlanFile(f);
+};
+
+async function importPlanFile(file) {
+  try {
+    const text = await file.text();
+    let raw = JSON.parse(text);
+    /* 兼容三种写法：纯数组 / {segments:[...]} / {plan:[...]} */
+    let segs = Array.isArray(raw) ? raw
+             : (raw && Array.isArray(raw.segments)) ? raw.segments
+             : (raw && Array.isArray(raw.plan)) ? raw.plan
+             : null;
+    if (!segs) throw new Error("文件里找不到段落数组（应为 [..] 或 {segments:[..]}）");
+
+    const out = [];
+    for (const s of segs) {
+      if (!s || typeof s !== "object") continue;
+      let min = Number(s.min ?? s.duration ?? s.m ?? s.minutes);
+      let val = Number(s.val ?? s.value ?? s.v ?? s.target ?? s.power);
+      if (!isFinite(min) || !isFinite(val)) continue;
+      out.push({
+        min: Math.round(Math.max(0.5, Math.min(180, min)) * 10) / 10,
+        val: Math.max(0, Math.min(2000, Math.round(val * 10) / 10)),
+      });
+      if (out.length >= 60) break;
+    }
+    if (!out.length) throw new Error("没有解析出可用的段落（需要 min 和 val 字段）");
+
+    /* 文件里带模式就切过去 */
+    const fm = raw && raw.mode;
+    if ((fm === "erg" || fm === "grade") && mode !== fm) {
+      switchMode(fm);
+    }
+
+    plan = out;
+    savePlan();
+    renderPlan();
+    add("OK", `已导入训练计划：${out.length} 段（${mode === "erg" ? "ERG" : "坡度"}）`);
+    tip(`已导入 ${out.length} 段训练计划，点「开始计划」即可运行。` +
+        (raw && raw.name ? `（${raw.name}）` : ""));
+  } catch (e) {
+    add("ERR", "导入失败：" + ((e && e.message) || e));
+    tip("导入失败：" + ((e && e.message) || e) + "。文件应为 JSON，每段含 min（分钟）和 val（功率或坡度）。");
+  }
+}
 
 $("btnPlanStart").onclick = () => startPlan();
 $("btnPlanSkip").onclick = () => ftpSkipNow();
