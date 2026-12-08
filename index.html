@@ -911,6 +911,7 @@ $("btnConn").onclick = async () => {
 };
 
 function onLost() {
+  if (reconnecting) { add("INFO", "主动重连中，忽略断开事件"); return; }
   if (es) { try { es.close(); } catch (e) {} es = null; }
   chars.clear();
   TRAINER_ADDR = "";
@@ -982,6 +983,58 @@ async function activate() {
   return ok.every(Boolean);
 }
 
+/* ================= 设备冻结处理 =================
+   实测结论（ride-2026-12-08 日志）：
+     · 设备"停止测量"后，功率清零且 off8 冻结在最后一个值
+     · 此时重发激活序列（30 02 → 40 19 01 → 40 19 02 → 30 22）**无效**
+     · 必须断开 GATT 再重连，才能恢复
+   所以做两级处理：
+     1. 先重发一次激活序列（快、不断连，偶尔能救回来）
+     2. 20 秒后仍冻结 → 自动断开重连（真正有效的恢复方式）
+*/
+let freezeStage = 0;          // 0=正常 1=已重发激活 2=已触发重连
+let reconnecting = false;
+
+function handleFreeze() {
+  if (freezeStage === 0) {
+    freezeStage = 1;
+    add("INFO", "off8 冻结超过 15 秒（设备停止测量），先重发激活序列");
+    tip("设备停止测量，正在重发激活序列。若无恢复会自动断开重连。");
+    reactivate("off8 冻结超过 20 秒");
+  } else if (freezeStage === 1) {
+    freezeStage = 2;
+    reconnectTrainer("重发激活序列无效");
+  }
+}
+
+async function reconnectTrainer(reason) {
+  if (!TRAINER_ADDR || reconnecting) return;
+  reconnecting = true;
+  const addr = TRAINER_ADDR;
+  add("INFO", "自动断开重连：" + reason);
+  tip("设备停止测量，正在自动断开重连…");
+  try {
+    try { await blePost("/api/ble/disconnect", { address: addr }); } catch (e) {}
+    await sleep(1800);
+    const r = await blePost("/api/ble/connect", { address: addr });
+    if (!r.ok || !r.result || !r.result.connected) {
+      throw new Error((r.result && r.result.error) || r.error || "连接失败");
+    }
+    await listenAll();
+    const ok = await activate();
+    if (!ok) throw new Error("重连后激活失败");
+    freezeStage = 0;
+    add("OK", "自动重连完成，已恢复测量");
+    tip("已自动恢复。继续踩踏，功率会正常记录。");
+  } catch (e) {
+    add("ERR", "自动重连失败：" + ((e && e.message) || e));
+    tip("自动重连失败，请手动点「连接骑行台」重新连接。");
+  } finally {
+    await sleep(400);        // 让迟到的 disconnected 事件也落在保护窗口内
+    reconnecting = false;
+  }
+}
+
 function randHex() {
   return Math.floor(Math.random() * 256).toString(16).padStart(2, "0").toUpperCase();
 }
@@ -1002,7 +1055,7 @@ function startRenew() {
   clearInterval(renewTimer);
   renewTimer = setInterval(() => {
     if (isConnected()) reactivate("每 4 分钟续期");
-  }, 240000);
+  }, 180000);
 }
 
 async function reactivate(reason) {
@@ -1115,23 +1168,25 @@ function tick1s() {
         tip("记录中。功率为 0 超过 3 秒会自动暂停计时，继续踩自动恢复。");
       }
       idleTicks = 0;
+      freezeStage = 0;              // 功率恢复 → 冻结处理状态复位
       rideSec++;
       $("clock").textContent = fmtClock(rideSec);
       sample();
       if (++snapTick >= 10) { snapTick = 0; saveSnapshot(); }
-      /* 看门狗：设备冻结时 off8 不再变化 */
-      if (isConnected() && performance.now() - off8Stamp > 25000) {
-        off8Stamp = performance.now();
-        reactivate("off8 冻结超过 25 秒（设备停止测量）");
-      }
     } else {
-      idleTicks++;
+      if (!reconnecting) idleTicks++;    // 自动重连期间不计入暂停
       if (recActive && idleTicks >= 3) {
         recActive = false;
         $("clock").style.opacity = "0.4";
         add("INFO", `功率为 0，已暂停计时于 ${fmtClock(rideSec)}（继续踩自动恢复）`);
         tip("已暂停计时。继续踩踏会自动恢复记录。");
       }
+    }
+    /* 看门狗：off8 停止变化说明设备"停止测量"。
+       注意必须放在功率判断之外——冻结后功率为 0，写在里面就永远进不去了。 */
+    if (isConnected() && !reconnecting && performance.now() - off8Stamp > 15000) {
+      off8Stamp = performance.now();
+      handleFreeze();
     }
   }
   if (planRunning) {
