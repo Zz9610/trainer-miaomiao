@@ -1,0 +1,21 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W8 周四 · Z1 30′",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 10,
+      "val": 65
+    },
+    {
+      "min": 5,
+      "val": 85
+    }
+  ],
+  "note": "Z1 30′"
+}

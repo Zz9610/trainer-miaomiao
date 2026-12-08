@@ -1,0 +1,21 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W1 周六 · Z2 90′",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 70,
+      "val": 104
+    },
+    {
+      "min": 5,
+      "val": 85
+    }
+  ],
+  "note": "Z2 90′ 100–108W"
+}

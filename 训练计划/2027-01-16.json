@@ -1,0 +1,29 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W5 周六 · Z2 120′＋2×15′",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 70,
+      "val": 106
+    },
+    {
+      "min": 15,
+      "val": 135
+    },
+    {
+      "min": 15,
+      "val": 106
+    },
+    {
+      "min": 5,
+      "val": 85
+    }
+  ],
+  "note": "Z2 120′ ＋ 2×15′ @88%（135W）"
+}

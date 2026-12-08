@@ -1,0 +1,37 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W8 周二 · Opener 50′",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 1,
+      "val": 165
+    },
+    {
+      "min": 2,
+      "val": 90
+    },
+    {
+      "min": 1,
+      "val": 165
+    },
+    {
+      "min": 2,
+      "val": 90
+    },
+    {
+      "min": 1,
+      "val": 165
+    },
+    {
+      "min": 28,
+      "val": 85
+    }
+  ],
+  "note": "Opener 3×1′ @105–110% 161–168W｜间歇 2′ ＋ Z2 40′｜共 50′"
+}

@@ -1,0 +1,53 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W6 周日 · 力量耐力 5×8′",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 8,
+      "val": 128
+    },
+    {
+      "min": 1,
+      "val": 90
+    },
+    {
+      "min": 8,
+      "val": 128
+    },
+    {
+      "min": 1,
+      "val": 90
+    },
+    {
+      "min": 8,
+      "val": 128
+    },
+    {
+      "min": 1,
+      "val": 90
+    },
+    {
+      "min": 8,
+      "val": 128
+    },
+    {
+      "min": 1,
+      "val": 90
+    },
+    {
+      "min": 8,
+      "val": 128
+    },
+    {
+      "min": 1,
+      "val": 85
+    }
+  ],
+  "note": "力量耐力 5×8′ 50–55rpm｜120–135W｜共 60′"
+}

@@ -1,0 +1,29 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W3 周二 · 甜区 2×20′@90% 138W",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 20,
+      "val": 138
+    },
+    {
+      "min": 5,
+      "val": 90
+    },
+    {
+      "min": 20,
+      "val": 138
+    },
+    {
+      "min": 15,
+      "val": 85
+    }
+  ],
+  "note": "甜区 2×20′ @90% 138W｜间歇 5′｜共 75′"
+}

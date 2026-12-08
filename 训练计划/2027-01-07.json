@@ -1,0 +1,45 @@
+{
+  "format": "trainer-miaomiao.plan",
+  "version": 1,
+  "name": "W4 周四 · VO2 4×2′@110% 168W",
+  "mode": "erg",
+  "segments": [
+    {
+      "min": 15,
+      "val": 90
+    },
+    {
+      "min": 2,
+      "val": 168
+    },
+    {
+      "min": 2,
+      "val": 90
+    },
+    {
+      "min": 2,
+      "val": 168
+    },
+    {
+      "min": 2,
+      "val": 90
+    },
+    {
+      "min": 2,
+      "val": 168
+    },
+    {
+      "min": 2,
+      "val": 90
+    },
+    {
+      "min": 2,
+      "val": 168
+    },
+    {
+      "min": 16,
+      "val": 85
+    }
+  ],
+  "note": "VO2 4×2′ @110% 168W｜间歇 2′｜共 45′"
+}
