@@ -343,6 +343,17 @@
     </div>
   </div>
 
+  <div class="modal" id="askModal">
+    <div class="card">
+      <div class="h"><span id="askTitle">确认</span><span class="grow"></span></div>
+      <div id="askBody" style="font-size:13px;line-height:1.85;color:var(--txt);white-space:pre-line"></div>
+      <div class="foot" style="margin-top:16px">
+        <button class="main" id="askOk">确定</button>
+        <button class="mini" id="askCancel">取消</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal" id="ftpInfoModal">
     <div class="card wide">
       <div class="h"><span>FTP 测试流程</span><span class="grow"></span><button class="mini" id="ftpInfoClose">关闭</button></div>
@@ -1631,6 +1642,25 @@ function stopPlan(silent) {
      → 主项目 20 分（坡度 0%，自由输出）→ 缓和 10 分
    主项目阶段单独统计平均功率，结束后 × 0.95 得到 FTP。
 */
+/* 页面内确认弹窗（替代浏览器 confirm —— 连续弹窗会被浏览器静默拦截） */
+function askConfirm(title, body) {
+  return new Promise(resolve => {
+    $("askTitle").textContent = title;
+    $("askBody").textContent = body;
+    $("askModal").classList.add("show");
+    const done = v => {
+      $("askModal").classList.remove("show");
+      $("askOk").onclick = null;
+      $("askCancel").onclick = null;
+      $("askModal").onclick = null;
+      resolve(v);
+    };
+    $("askOk").onclick = () => done(true);
+    $("askCancel").onclick = () => done(false);
+    $("askModal").onclick = ev => { if (ev.target === $("askModal")) done(false); };
+  });
+}
+
 let ftpRunning = false;
 let ftpStages = [], ftpIdx = 0, ftpLeftSec = 0, ftpStageTotal = 0;
 let ftpBase = null, ftpResult = null, ftpSwitching = false;
@@ -1759,19 +1789,22 @@ function updateFtpUI() {
 }
 
 async function startFtpTest() {
-  if (ftpRunning || planRunning) return;
-  if (!isConnected()) { tip("先连接骑行台。"); return; }
+  add("INFO", "点击了「开始测试」");
+  if (ftpRunning) { tip("FTP 测试已经在进行中。"); return; }
+  if (planRunning) { tip("训练计划运行中，先停止计划再测 FTP。"); return; }
+  if (!isConnected()) { tip("先连接骑行台再开始测试。"); add("ERR", "未连接骑行台"); return; }
   if (mode !== "ftp") switchMode("ftp");
   const mins = ftpTotalMin();
-  const ok = confirm(
-    `FTP 测试流程（约 ${mins} 分钟）\n\n` +
+  const ok = await askConfirm("FTP 测试",
+    `流程约 ${mins} 分钟：\n\n` +
     `1. 暖身 20 分钟\n` +
     `2. 冲刺 1 分钟 ×3（间隔休息 1 分钟）\n` +
     `3. 恢复 5 分钟\n` +
-    `4. 主项目 20 分钟（全力，坡度自动切 0%）\n` +
+    `4. 主项目 20 分钟（全力，自动切坡度 0%）\n` +
     `5. 缓和 10 分钟\n\n` +
-    `结束后按「主项目平均功率 × 0.95」计算 FTP。\n测试期间无法切换模式或运行训练计划。\n\n确定开始？`);
-  if (!ok) return;
+    `结束后按「主项目平均功率 × 0.95」计算 FTP。\n` +
+    `测试期间无法切换模式或运行训练计划。`);
+  if (!ok) { add("INFO", "已取消 FTP 测试"); return; }
 
   if (!running) {
     const started = await beginOutput();
@@ -1850,8 +1883,9 @@ $("btnFtpStart").onclick = () => startFtpTest();
 
 $("btnFtpStop").onclick = () => {
   if (!ftpRunning) return;
-  if (!confirm("停止 FTP 测试？本次结果不会保存。")) return;
-  stopFtpTest(false);
+  askConfirm("停止测试", "本次测试结果不会保存，确定停止？").then(v => {
+    if (v) stopFtpTest(false);
+  });
 };
 
 $("ftpResultClose").onclick = () => $("ftpResultModal").classList.remove("show");
