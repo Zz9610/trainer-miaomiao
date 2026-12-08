@@ -1023,6 +1023,31 @@ async function activate() {
   return ok.every(Boolean);
 }
 
+/* 自动重连后，原有的 800ms 周期任务已随旧连接失效，必须按当前模式重建。
+   注意：route 模式只重建定时器，不重置 routeDist，避免路线进度回退。 */
+function restartCycle() {
+  if (!running) return;
+  clearInterval(cycleTimer); cycleTimer = null;
+  if (mode === "erg") {
+    lastErgSent = null; sendErg();
+    cycleTimer = setInterval(sendErg, 800);
+  } else if (mode === "grade") {
+    lastGradeSent = null; sendGrade();
+    cycleTimer = setInterval(sendGrade, 800);
+  } else if (mode === "route") {
+    cycleTimer = setInterval(routeTick, 800);
+  } else if (mode === "ftp" && ftpStages[ftpIdx]) {
+    const s = ftpStages[ftpIdx];
+    if (s.type === "erg") {
+      lastErgSent = null; sendErg();
+      cycleTimer = setInterval(sendErg, 800);
+    } else {
+      lastGradeSent = null; sendGrade();
+      cycleTimer = setInterval(sendGrade, 800);
+    }
+  }
+}
+
 /* ================= 设备冻结处理 =================
    实测结论（ride-2026-12-08 日志）：
      · 设备"停止测量"后，功率清零且 off8 冻结在最后一个值
@@ -1064,7 +1089,8 @@ async function reconnectTrainer(reason) {
     const ok = await activate();
     if (!ok) throw new Error("重连后激活失败");
     freezeStage = 0;
-    add("OK", "自动重连完成，已恢复测量");
+    restartCycle();          // 重建 800ms 周期任务，否则阻力控制会停
+    add("OK", "自动重连完成，已恢复测量和阻力控制");
     tip("已自动恢复。继续踩踏，功率会正常记录。");
   } catch (e) {
     add("ERR", "自动重连失败：" + ((e && e.message) || e));
@@ -1094,7 +1120,7 @@ let renewTimer = null;
 function startRenew() {
   clearInterval(renewTimer);
   renewTimer = setInterval(() => {
-    if (isConnected()) reactivate("每 4 分钟续期");
+    if (isConnected()) reactivate("每 3 分钟续期");
   }, 180000);
 }
 
@@ -1109,10 +1135,21 @@ async function reactivate(reason) {
   await sleep(250);
   await write(CH.EE02, "30 22", "重激活·工作模式");
   await sleep(150);
+  /* 重发当前模式的目标值：设备被重新激活后需要立刻知道"要多少功率 / 什么坡度" */
   if (running) {
-    if (mode === "erg") { lastErgSent = null; sendErg(); }
-    else if (mode === "grade") { lastGradeSent = null; sendGrade(); }
-    else if (route) { lastGradeSent = null; sendGrade(); }
+    if (mode === "erg") {
+      lastErgSent = null; sendErg();
+    } else if (mode === "grade") {
+      lastGradeSent = null; sendGrade();
+    } else if (mode === "route") {
+      if (route) { lastGradeSent = null; sendGrade(); }
+    } else if (mode === "ftp") {
+      const s = ftpStages[ftpIdx];
+      if (s) {
+        if (s.type === "erg") { lastErgSent = null; sendErg(); }
+        else { lastGradeSent = null; sendGrade(); }
+      }
+    }
   }
 }
 
@@ -1405,6 +1442,7 @@ $("btnStop").onclick = () => {
 
 function stopAll(silent) {
   clearInterval(cycleTimer); cycleTimer = null;
+  freezeStage = 0;                         // 复位冻结处理状态机
   if (ftpRunning) stopFtpTest(true);       // 结束骑行时同时中断 FTP 测试
   const was = running;
   running = false;
@@ -1469,6 +1507,7 @@ function switchMode(m) {
     return;
   }
   if (planRunning) { tip("训练计划运行中，不能切换模式。先停止计划。"); return; }
+  if (ftpRunning) stopFtpTest(true);      // 兜底：正常已被上面拦住，这里防止异常残留
   mode = m;
   $("tabErg").classList.toggle("sel", m === "erg");
   $("tabGrade").classList.toggle("sel", m === "grade");
@@ -1875,7 +1914,14 @@ async function startFtpTest() {
   if (ftpRunning) { tip("FTP 测试已经在进行中。"); return; }
   if (planRunning) { tip("训练计划运行中，先停止计划再测 FTP。"); return; }
   if (!isConnected()) { tip("先连接骑行台再开始测试。"); add("ERR", "未连接骑行台"); return; }
-  if (mode !== "ftp") switchMode("ftp");
+  if (mode !== "ftp") {
+    if (running) {
+      tip("请先结束当前骑行，再切到「FTP 测试」开始。");
+      add("ERR", "骑行中无法切换到 FTP 测试模式");
+      return;
+    }
+    switchMode("ftp");
+  }
   const mins = ftpTotalMin();
   const ok = await askConfirm("FTP 测试",
     `流程约 ${mins} 分钟：\n\n` +
@@ -1911,6 +1957,7 @@ async function startFtpTest() {
 function stopFtpTest(silent) {
   const was = ftpRunning;
   ftpRunning = false;
+  ftpSwitching = false;      // 复位阶段切换锁，避免卡死导致无法跳过
   ftpStages = [];
   ftpIdx = 0;
   ftpBase = null;
