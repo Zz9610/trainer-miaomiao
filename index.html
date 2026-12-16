@@ -829,6 +829,7 @@ async function nativeConnectTrainer(addr) {
     $("btnPlanStart").disabled = plan.length === 0;
     $("btnFtpStart").disabled = false;
     add("OK", "激活完成，可以开始骑行");
+    autoConnectAccessories();          // 顺带把记住的心率计 / 踏频计连上
   } catch (e) {
     setStatus("连接失败", "err");
     tip("连接失败：" + ((e && e.message) || e));
@@ -946,6 +947,7 @@ $("btnConn").onclick = async () => {
     $("btnPlanStart").disabled = plan.length === 0;
     $("btnFtpStart").disabled = false;
     add("OK", "激活完成，可以开始骑行");
+    autoConnectAccessories();          // 顺带把记住的心率计 / 踏频计连上
   } catch (e) {
     setStatus("连接失败", "err");
     tip("连接失败：" + (e.message || e) + "。请确认骑行台上电、未被其它设备占用。");
@@ -1889,6 +1891,95 @@ async function restoreConnection() {
   }
 }
 
+/* ---------- 心率计 / 踏频计：按记住的地址自动连接 ---------- */
+async function nativeConnectHr(addr) {
+  const r = await blePost("/api/ble/connect", { address: addr });
+  if (!r.ok || !r.result || !r.result.connected) {
+    throw new Error((r.result && r.result.error) || r.error || "连接失败");
+  }
+  const nm = (r.result && r.result.name) || addr;
+  HR_ADDR = addr;
+  hrName = nm;
+  renderDevices();
+  saveDevice("hr", { id: addr, name: nm, address: addr });
+  await blePost("/api/ble/subscribe", { address: addr, uuids: [HR_CH] });
+  if (!es) openEvents();              // 没连骑行台时也要有事件流才能收到心率
+  $("btnHr").classList.add("on");
+  $("btnHr").title = "已连接：" + nm;
+  add("OK", "心率计已连接：" + nm);
+}
+
+async function nativeConnectCad(addr) {
+  const r = await blePost("/api/ble/connect", { address: addr });
+  if (!r.ok || !r.result || !r.result.connected) {
+    throw new Error((r.result && r.result.error) || r.error || "连接失败");
+  }
+  const nm = (r.result && r.result.name) || addr;
+  CAD_ADDR = addr;
+  cadName = nm;
+  renderDevices();
+  saveDevice("cad", { id: addr, name: nm, address: addr });
+  await blePost("/api/ble/subscribe", { address: addr, uuids: [CSC_CH] });
+  if (!es) openEvents();
+  $("btnCad").classList.add("on");
+  $("btnCad").title = "已连接：" + nm;
+  add("OK", "踏频计已连接：" + nm);
+}
+
+let autoConnecting = false;
+
+/* 尝试把记住的心率计 / 踏频计自动连上；失败不打扰，只记一条 INFO */
+async function autoConnectAccessories() {
+  if (!NATIVE || autoConnecting) return;
+  autoConnecting = true;
+  try {
+    const saved = getSavedDevices();
+    let st = null;
+    try {
+      st = await fetch("/api/ble/status", { cache: "no-store" }).then(r => r.json());
+    } catch (e) {}
+    const online = (st && Array.isArray(st.devices)) ? st.devices : [];
+
+    const pickOnline = addr => online.find(d => d.connected && String(d.address || "").toLowerCase() === String(addr).toLowerCase());
+
+    /* 心率计 */
+    if (saved.hr && saved.hr.address && !HR_ADDR) {
+      const on = pickOnline(saved.hr.address);
+      if (on) {
+        HR_ADDR = saved.hr.address;
+        hrName = on.name || saved.hr.name || HR_ADDR;
+        renderDevices();
+        try { await blePost("/api/ble/subscribe", { address: HR_ADDR, uuids: [HR_CH] }); } catch (e) {}
+        $("btnHr").classList.add("on");
+        $("btnHr").title = "已连接：" + hrName;
+        add("OK", "心率计已恢复连接：" + hrName);
+      } else {
+        try { await nativeConnectHr(saved.hr.address); }
+        catch (e) { add("INFO", "心率计自动连接失败：" + ((e && e.message) || e) + "（可手动点「心率计」连接）"); }
+      }
+    }
+
+    /* 踏频计 */
+    if (saved.cad && saved.cad.address && !CAD_ADDR) {
+      const on = pickOnline(saved.cad.address);
+      if (on) {
+        CAD_ADDR = saved.cad.address;
+        cadName = on.name || saved.cad.name || CAD_ADDR;
+        renderDevices();
+        try { await blePost("/api/ble/subscribe", { address: CAD_ADDR, uuids: [CSC_CH] }); } catch (e) {}
+        $("btnCad").classList.add("on");
+        $("btnCad").title = "已连接：" + cadName;
+        add("OK", "踏频计已恢复连接：" + cadName);
+      } else {
+        try { await nativeConnectCad(saved.cad.address); }
+        catch (e) { add("INFO", "踏频计自动连接失败：" + ((e && e.message) || e) + "（可手动点「踏频计」连接）"); }
+      }
+    }
+  } finally {
+    autoConnecting = false;
+  }
+}
+
 let ftpRunning = false;
 let ftpStages = [], ftpIdx = 0, ftpLeftSec = 0, ftpStageTotal = 0;
 let ftpBase = null, ftpResult = null, ftpSwitching = false;
@@ -2500,19 +2591,7 @@ $("btnHr").onclick = async () => {
     if (NATIVE) {
       const addr = await showDevicePicker("hr");
       if (!addr) return;
-      const r = await blePost("/api/ble/connect", { address: addr });
-      if (!r.ok || !r.result || !r.result.connected) {
-        throw new Error((r.result && r.result.error) || r.error || "连接失败");
-      }
-      const nm = (r.result && r.result.name) || addr;
-      HR_ADDR = addr;
-      hrName = nm;
-      renderDevices();
-      saveDevice("hr", { id: addr, name: nm, address: addr });
-      await blePost("/api/ble/subscribe", { address: addr, uuids: [HR_CH] });
-      $("btnHr").classList.add("on");
-      $("btnHr").title = "上次：" + nm;
-      add("OK", "心率计已连接：" + nm);
+      await nativeConnectHr(addr);
       return;
     }
     add("INFO", "搜索心率计…");
@@ -2555,22 +2634,9 @@ function handleHrBytes(b) {
 $("btnCad").onclick = async () => {
   try {
     if (NATIVE) {
-      const saved = getSavedDevices().cad || {};
       const addr = await showDevicePicker("cad");
       if (!addr) return;
-      const r = await blePost("/api/ble/connect", { address: addr });
-      if (!r.ok || !r.result || !r.result.connected) {
-        throw new Error((r.result && r.result.error) || r.error || "连接失败");
-      }
-      const nm = (r.result && r.result.name) || addr;
-      CAD_ADDR = addr;
-      cadName = nm;
-      renderDevices();
-      saveDevice("cad", { id: addr, name: nm, address: addr });
-      await blePost("/api/ble/subscribe", { address: addr, uuids: [CSC_CH] });
-      $("btnCad").classList.add("on");
-      $("btnCad").title = "上次：" + nm;
-      add("OK", "踏频计已连接：" + nm);
+      await nativeConnectCad(addr);
       return;
     }
     add("INFO", "搜索踏频计…");
@@ -3183,6 +3249,7 @@ function drawSeries(cv, series) {
   if (getSavedDevices().trainer) add("INFO", "已记住上次的骑行台，点「连接」可直接重连，无需再搜索");
   add("INFO", "页面就绪。先连接骑行台。");
   await restoreConnection();
+  await autoConnectAccessories();
   offerRecovery();
   window.addEventListener("resize", () => drawChart());
   drawChart();
