@@ -2000,7 +2000,18 @@ async function restoreConnection() {
     const online = st.devices.filter(d => d.connected);
     if (!online.length) return;
 
-    const tr = online.find(d => /26863|magene|t110|t200/i.test(d.name || "")) || online[0];
+    /* 只认"骑行台"——用记忆的地址优先匹配，其次按名称识别。
+       绝不能 fallback 到 online[0]：心率计 / 踏频计也在列表里，
+       被当成骑行台会导致订阅 2AD2 失败、激活序列发到错误设备。 */
+    const savedTr = getSavedDevices().trainer;
+    const tr = (savedTr && savedTr.address
+        ? online.find(d => String(d.address || "").toLowerCase() === String(savedTr.address).toLowerCase())
+        : null)
+      || online.find(d => /26863|magene|t110|t200/i.test(d.name || ""));
+    if (!tr) {
+      add("INFO", "后端没有连着骑行台（或认不出来），需要手动点「连接骑行台」");
+      return;
+    }
     TRAINER_ADDR = tr.address;
     trainerName = tr.name || tr.address;
     renderDevices();
