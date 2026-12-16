@@ -113,6 +113,11 @@
   .planfoot{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--dim)}
   .planfoot .grow{flex:1}
 
+  .pausebadge{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:70;
+    background:rgba(251,191,36,.16);border:1px solid rgba(251,191,36,.55);color:var(--warn);
+    padding:6px 16px;border-radius:999px;font-size:13px;font-weight:600;pointer-events:none;
+    box-shadow:0 4px 18px rgba(0,0,0,.35)}
+
   /* FTP 阶段列表（渲染在训练计划区） */
   .frow{display:flex;align-items:center;gap:10px;padding:8px 11px;margin-bottom:6px;
         border-radius:9px;border:1px solid var(--line);background:var(--panel2);
@@ -211,6 +216,7 @@
 </style>
 </head>
 <body>
+<div id="pauseBadge" class="pausebadge" style="display:none">⏸ 已暂停 · 继续踩踏恢复</div>
 <div class="wrap">
 
   <div class="top">
@@ -958,6 +964,9 @@ $("btnConn").onclick = async () => {
 
 function onLost() {
   if (reconnecting) { add("INFO", "主动重连中，忽略断开事件"); return; }
+  const wasRunning = running;          // 断线前是否在骑行（决定要不要自动重连）
+  const lostAddr = TRAINER_ADDR;
+  const lostName = trainerName;
   if (es) { try { es.close(); } catch (e) {} es = null; }
   chars.clear();
   TRAINER_ADDR = "";
@@ -973,8 +982,56 @@ function onLost() {
   $("btnPlanStart").disabled = true;
   $("btnConn").disabled = false;
   lastDisconnectAt = performance.now();
-  tip("连接已断开。等两秒后点「连接骑行台」重新连接。");
   add("ERR", "骑行台断开");
+  if (wasRunning && lostAddr && NATIVE) {
+    add("INFO", "骑行中断线，2 秒后自动尝试重连…");
+    tip("连接断开，正在自动重连…");
+    setTimeout(() => tryAutoReconnect(lostAddr, lostName), 2000);
+  } else {
+    tip("连接已断开。等两秒后点「连接骑行台」重新连接。");
+  }
+}
+
+/* ---------- 断线自动重连（骑行中意外断开时触发） ---------- */
+let autoReconnectBusy = false;
+
+async function tryAutoReconnect(addr, nameHint) {
+  if (autoReconnectBusy) return;
+  autoReconnectBusy = true;
+  try {
+    for (let i = 1; i <= 3; i++) {
+      add("INFO", `断线自动重连（${i}/3）…`);
+      tip(`连接已断开，正在自动重连（${i}/3）…`);
+      try {
+        const r = await blePost("/api/ble/connect", { address: addr });
+        if (!r.ok || !r.result || !r.result.connected) {
+          throw new Error((r.result && r.result.error) || r.error || "连接失败");
+        }
+        const nm = (r.result && r.result.name) || nameHint || addr;
+        TRAINER_ADDR = addr;
+        trainerName = nm;
+        renderDevices();
+        $("btnStart").disabled = false;
+        $("btnFtpStart").disabled = false;
+        $("btnPlanStart").disabled = !plan.length;
+        openEvents();
+        await listenAll();
+        const ok = await activate();
+        if (!ok) throw new Error("激活失败");
+        setStatus("已就绪", "on");
+        add("OK", `断线自动重连成功：${nm}`);
+        tip("已自动重连。点「开始」继续骑行（计时数据保留）。");
+        return;
+      } catch (e) {
+        add("INFO", `第 ${i} 次重连失败：${(e && e.message) || e}`);
+        if (i < 3) await sleep(2500);
+      }
+    }
+    add("ERR", "断线自动重连失败（已试 3 次），请手动点「连接骑行台」");
+    tip("自动重连失败，请手动点「连接骑行台」。");
+  } finally {
+    autoReconnectBusy = false;
+  }
 }
 
 async function collect() {
@@ -1282,6 +1339,9 @@ function tick1s() {
       }
     }
   }
+  /* 暂停提醒：running 但已停止踩踏（recActive=false 且空闲 >=3 秒） */
+  setPausedState(running && !recActive && idleTicks >= 3);
+
   /* 训练计划 / FTP 阶段倒计时：与骑行计时同源，暂停（recActive=false）时同步冻结 */
   if (planRunning && recActive) {
     planLeftSec--;
@@ -1400,6 +1460,7 @@ function drawChart() {
 
 /* ================= 开始 / 停止 ================= */
 async function beginOutput() {
+  initAudio();                    // 用户点击后解锁音频
   if (running) return true;
   if (mode === "route" && !route) {
     tip("先去「路线模拟」里导入一个 FIT 文件。");
@@ -1813,6 +1874,9 @@ function nextSegment() {
     showSummary();
     return;
   }
+  const prevVal = planIdx > 0 && plan[planIdx - 1] ? plan[planIdx - 1].val : 0;
+  const curVal = plan[planIdx] ? plan[planIdx].val : 0;
+  beepStage(curVal >= prevVal ? "up" : "down");
   applySegment(planIdx);
   renderPlan();
 }
@@ -1888,6 +1952,64 @@ async function restoreConnection() {
     tip("已恢复与 " + trainerName + " 的连接，可以直接点「开始」或「开始测试」。");
   } catch (e) {
     add("INFO", "恢复连接检查失败：" + ((e && e.message) || e));
+  }
+}
+
+/* ================= 提示音（Web Audio，无需音频文件） ================= */
+let audioCtx = null;
+
+function initAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) {}
+}
+
+function beep(freq, dur, vol) {
+  try {
+    initAudio();
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = "sine";
+    o.frequency.value = freq || 880;
+    g.gain.setValueAtTime(vol == null ? 0.12 : vol, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + (dur || 0.15));
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + (dur || 0.15));
+  } catch (e) {}
+}
+
+/* 阶段切换提示音：up=双高音（强度提升） down=低音（恢复） end=长音（结束） */
+function beepStage(kind) {
+  if (kind === "up") { beep(880, 0.12); setTimeout(() => beep(1175, 0.12), 160); }
+  else if (kind === "down") { beep(440, 0.2); }
+  else if (kind === "end") { beep(660, 0.45); }
+  else { beep(880, 0.12); }
+}
+
+/* ================= 暂停提醒 ================= */
+let baseTitle = document.title || "骑行台妙妙工具";
+let pausedFlashTimer = null;
+let pausedNow = false;
+
+function setPausedState(paused) {
+  if (paused === pausedNow) return;
+  pausedNow = paused;
+  const badge = $("pauseBadge");
+  if (paused) {
+    document.title = "⏸ 已暂停 · " + baseTitle;
+    if (!pausedFlashTimer) {
+      pausedFlashTimer = setInterval(() => {
+        document.title = document.title.indexOf("⏸") === 0 ? baseTitle : "⏸ 已暂停 · " + baseTitle;
+      }, 900);
+    }
+    if (badge) badge.style.display = "block";
+  } else {
+    if (pausedFlashTimer) { clearInterval(pausedFlashTimer); pausedFlashTimer = null; }
+    document.title = baseTitle;
+    if (badge) badge.style.display = "none";
   }
 }
 
@@ -2035,6 +2157,11 @@ async function applyFtpStage(i) {
     add("INFO", `${s.name}：坡度 ${gradePct}%（阻力自由，踩多少算多少）`);
   }
 
+  /* 阶段切换提示音 */
+  if (s.main) beepStage("up");
+  else if (/休息|恢复|缓和/.test(s.name)) beepStage("down");
+  else beepStage("up");
+
   if (s.main) {
     ftpBase = { sum: stat.p.sum, n: stat.p.n };
     add("OK", "主项目开始，正在统计这 20 分钟的平均功率");
@@ -2168,6 +2295,7 @@ function stopFtpTest(silent) {
 }
 
 function finishFtpTest() {
+  beepStage("end");
   ftpRunning = false;
   $("ftpStage").style.display = "none";
   $("btnFtpStart").disabled = !isConnected();
