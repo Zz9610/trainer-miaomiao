@@ -113,6 +113,14 @@
   .planfoot{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--dim)}
   .planfoot .grow{flex:1}
 
+  .finein{display:flex;align-items:center;gap:8px;margin-top:10px}
+  .finein .lbl2{font-size:12px;color:var(--dim)}
+  .finein .unit2{font-size:12px;color:var(--dim)}
+  .valin{width:92px;padding:6px 10px;border-radius:9px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--txt);font-family:var(--mono);font-size:15px;
+    font-weight:700;text-align:right;outline:none}
+  .valin:focus{border-color:var(--accent)}
+
   .pausebadge{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:70;
     background:rgba(251,191,36,.16);border:1px solid rgba(251,191,36,.55);color:var(--warn);
     padding:6px 16px;border-radius:999px;font-size:13px;font-weight:600;pointer-events:none;
@@ -285,11 +293,23 @@
       <div class="rowof"><span class="lbl">目标功率</span><span class="bigval" id="ergShow">132<span class="u"> W</span></span></div>
       <input type="range" id="ergRange" min="40" max="400" step="1" value="132">
       <div class="ticks"><span>40</span><span>130</span><span>220</span><span>310</span><span>400</span></div>
+      <div class="finein">
+        <span class="lbl2">精确输入</span>
+        <input type="number" id="ergInput" class="valin" min="0" max="2000" step="1" value="132" inputmode="numeric">
+        <span class="unit2">W</span>
+        <span class="unit2" style="margin-left:6px">回车生效</span>
+      </div>
     </div>
     <div id="paneGrade" style="display:none">
       <div class="rowof"><span class="lbl">坡度</span><span class="bigval" id="gradeShow">0.0<span class="u"> %</span></span></div>
       <input type="range" id="gradeRange" min="-10" max="15" step="0.5" value="0">
       <div class="ticks"><span>−10</span><span>−4</span><span>0</span><span>+7</span><span>+15</span></div>
+      <div class="finein">
+        <span class="lbl2">精确输入</span>
+        <input type="number" id="gradeInput" class="valin" min="-20" max="25" step="0.1" value="0.0" inputmode="decimal">
+        <span class="unit2">%</span>
+        <span class="unit2" style="margin-left:6px">回车生效</span>
+      </div>
     </div>
     <div id="paneRoute" style="display:none">
       <div class="rowof">
@@ -1614,13 +1634,53 @@ function switchMode(m) {
 $("ergRange").oninput = () => {
   ergW = Number($("ergRange").value);
   $("ergShow").innerHTML = ergW + '<span class="u"> W</span>';
+  syncErgInput();
+  $("ergInput").value = ergW;
   if (running && mode === "erg" && !planRunning) setStatus(`ERG ${ergW} W`, "on");
 };
 $("gradeRange").oninput = () => {
   gradePct = Number($("gradeRange").value);
   $("gradeShow").innerHTML = (gradePct > 0 ? "+" : "") + gradePct.toFixed(1) + '<span class="u"> %</span>';
+  syncGradeInput();
+  $("gradeInput").value = gradePct.toFixed(1);
   if (running && mode === "grade" && !planRunning) setStatus(`坡度 ${gradePct > 0 ? "+" : ""}${gradePct}%`, "on");
 };
+
+function syncErgInput() {
+  const el = $("ergInput");
+  if (el && document.activeElement !== el) el.value = ergW;
+}
+function syncGradeInput() {
+  const el = $("gradeInput");
+  if (el && document.activeElement !== el) el.value = Number(gradePct).toFixed(1);
+}
+
+/* ---------- 精确输入：数字框 ↔ 滑条 双向同步 ---------- */
+$("ergInput").onchange = () => {
+  let v = Number($("ergInput").value);
+  if (!isFinite(v)) { $("ergInput").value = ergW; return; }
+  v = Math.round(Math.max(0, Math.min(2000, v)));
+  ergW = v;
+  $("ergInput").value = v;
+  $("ergShow").innerHTML = v + '<span class="u"> W</span>';
+  $("ergRange").value = Math.min(400, Math.max(40, v));
+  if (running && mode === "erg" && !planRunning) setStatus(`ERG ${v} W`, "on");
+  add("INFO", `目标功率设为 ${v} W`);
+};
+$("gradeInput").onchange = () => {
+  let v = Number($("gradeInput").value);
+  if (!isFinite(v)) { $("gradeInput").value = gradePct.toFixed(1); return; }
+  v = Math.round(v * 10) / 10;
+  v = Math.max(-20, Math.min(25, v));
+  gradePct = v;
+  $("gradeInput").value = v.toFixed(1);
+  $("gradeShow").innerHTML = (v > 0 ? "+" : "") + v.toFixed(1) + '<span class="u"> %</span>';
+  $("gradeRange").value = Math.min(15, Math.max(-10, v));
+  if (running && mode === "grade" && !planRunning) setStatus(`坡度 ${v > 0 ? "+" : ""}${v}%`, "on");
+  add("INFO", `坡度设为 ${v}%`);
+};
+$("ergInput").onkeydown = e => { if (e.key === "Enter") { $("ergInput").blur(); } };
+$("gradeInput").onkeydown = e => { if (e.key === "Enter") { $("gradeInput").blur(); } };
 
 /* ================= 训练计划 ================= */
 const PLAN_KEY = "trainer.plan.v1";
@@ -1852,12 +1912,14 @@ function applySegment(i) {
     ergW = Math.max(0, Math.round(seg.val));
     $("ergRange").value = Math.min(400, Math.max(40, ergW));
     $("ergShow").innerHTML = ergW + '<span class="u"> W</span>';
+  syncErgInput();
     setStatus(`第 ${i+1}/${plan.length} 段 · ${ergW} W`, "on");
     tip(`训练计划第 <b>${i+1}/${plan.length}</b> 段：${seg.min} 分钟 @ ${ergW} W，剩余 ${fmtShort(planLeftSec)}`);
   } else {
     gradePct = Number(seg.val);
     $("gradeRange").value = Math.min(15, Math.max(-10, gradePct));
     $("gradeShow").innerHTML = (gradePct > 0 ? "+" : "") + gradePct.toFixed(1) + '<span class="u"> %</span>';
+  syncGradeInput();
     setStatus(`第 ${i+1}/${plan.length} 段 · ${gradePct}%`, "on");
     tip(`训练计划第 <b>${i+1}/${plan.length}</b> 段：${seg.min} 分钟 @ 坡度 ${gradePct}%，剩余 ${fmtShort(planLeftSec)}`);
   }
@@ -2147,12 +2209,14 @@ async function applyFtpStage(i) {
     ergW = s.val;
     $("ergRange").value = Math.min(400, Math.max(40, ergW));
     $("ergShow").innerHTML = ergW + '<span class="u"> W</span>';
+  syncErgInput();
     startErg();
     add("INFO", `${s.name}：ERG ${ergW} W`);
   } else {
     gradePct = s.val;
     $("gradeRange").value = Math.min(15, Math.max(-10, gradePct));
     $("gradeShow").innerHTML = (gradePct > 0 ? "+" : "") + gradePct.toFixed(1) + '<span class="u"> %</span>';
+  syncGradeInput();
     startGrade();
     add("INFO", `${s.name}：坡度 ${gradePct}%（阻力自由，踩多少算多少）`);
   }
@@ -3150,8 +3214,10 @@ function offerRecovery() {
     $("clock").textContent = fmtClock(rideSec);
     $("ergRange").value = Math.min(400, Math.max(40, ergW));
     $("ergShow").innerHTML = ergW + '<span class="u"> W</span>';
+  syncErgInput();
     $("gradeRange").value = Math.min(15, Math.max(-10, gradePct));
     $("gradeShow").innerHTML = (gradePct > 0 ? "+" : "") + gradePct.toFixed(1) + '<span class="u"> %</span>';
+  syncGradeInput();
     refreshStatsUI();
     drawChart();
     clearSnapshot();                     // 数据已载入内存，快照必须清掉，否则每次刷新都弹
