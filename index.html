@@ -1069,7 +1069,7 @@ function handleFreeze() {
     freezeStage = 1;
     add("INFO", "off8 冻结超过 15 秒（设备停止测量），先重发激活序列");
     tip("设备停止测量，正在重发激活序列。若无恢复会自动断开重连。");
-    reactivate("off8 冻结超过 20 秒");
+    reactivate("off8 冻结超过 15 秒");
   } else if (freezeStage === 1) {
     freezeStage = 2;
     reconnectTrainer("重发激活序列无效");
@@ -1099,6 +1099,7 @@ async function reconnectTrainer(reason) {
   } catch (e) {
     add("ERR", "自动重连失败：" + ((e && e.message) || e));
     tip("自动重连失败，请手动点「连接骑行台」重新连接。");
+    freezeStage = 1;         // 保持可重试状态，避免卡死在 freezeStage=2
   } finally {
     await sleep(400);        // 让迟到的 disconnected 事件也落在保护窗口内
     reconnecting = false;
@@ -1272,7 +1273,11 @@ function tick1s() {
        注意必须放在功率判断之外——冻结后功率为 0，写在里面就永远进不去了。 */
     if (isConnected() && !reconnecting && performance.now() - off8Stamp > 15000) {
       off8Stamp = performance.now();
-      handleFreeze();
+      /* 只有"踩踏中冻结"才算异常：off8 停在 10000~19000 的高位不动。
+         停车休息时 off8 会回落到静止值（约 3900），属于正常状态，不能触发重连。 */
+      if (lastOff8Val !== null && lastOff8Val >= 5000) {
+        handleFreeze();
+      }
     }
   }
   /* 训练计划 / FTP 阶段倒计时：与骑行计时同源，暂停（recActive=false）时同步冻结 */
