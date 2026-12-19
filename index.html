@@ -574,6 +574,7 @@ let hrDevice = null, cadDevice = null;
 let hrBound = false, cadBound = false;
 let crankRev = null, crankTime = null;
 let cadStamp = 0;                 // 最后一次收到踏频数据的时间
+let badOff8Ticks = 0;             // 踏频在转但骑行台 off8 持续为 0 的秒数
 let chain = Promise.resolve();
 const records = [];
 
@@ -910,7 +911,26 @@ function openEvents() {
     if (e.type === "notify") {
       handleData(String(e.uuid).toLowerCase(), hexToBytes(e.data || ""));
     } else if (e.type === "disconnected") {
-      if (isConnected() || $("statusText").textContent.indexOf("已连接") >= 0) onLost();
+      /* 按地址区分是哪个设备断开：只有骑行台断开才 onLost，
+         心率计 / 踏频计掉线只清自己的状态，不能连累骑行台。 */
+      const da = String(e.address || "").toLowerCase();
+      if (TRAINER_ADDR && da && da === String(TRAINER_ADDR).toLowerCase()) {
+        onLost();
+      } else if (HR_ADDR && da && da === String(HR_ADDR).toLowerCase()) {
+        HR_ADDR = ""; hrName = "";
+        hrNow = null;
+        renderDevices();
+        $("btnHr").classList.remove("on");
+        $("vHr").innerHTML = '—<span class="u">bpm</span>';
+        add("ERR", "心率计断开（不影响骑行台）");
+      } else if (CAD_ADDR && da && da === String(CAD_ADDR).toLowerCase()) {
+        CAD_ADDR = ""; cadName = "";
+        cadNow = null;
+        renderDevices();
+        $("btnCad").classList.remove("on");
+        $("vCad").innerHTML = '—<span class="u">rpm</span>';
+        add("ERR", "踏频计断开（不影响骑行台）");
+      }
     }
   };
 }
@@ -1348,6 +1368,17 @@ function tick1s() {
         tip("已暂停计时。继续踩踏会自动恢复记录。");
       }
     }
+    /* 诊断：踏频在转，但骑行台 off8 一直为 0 → 设备没有进入测量状态 */
+    if (lastOff8Val === 0 && cadNow !== null && cadNow > 20) {
+      badOff8Ticks++;
+      if (badOff8Ticks === 15) {
+        add("ERR", "踏频在转但骑行台 off8 一直为 0（未进入测量状态）。请点「重新激活」，或给骑行台断电重启。");
+        tip("骑行台没有输出运动数据（off8=0）。请点「重新激活」，或断电重启骑行台。");
+      }
+    } else if (lastOff8Val !== 0) {
+      badOff8Ticks = 0;
+    }
+
     /* 看门狗：off8 停止变化说明设备"停止测量"。
        注意必须放在功率判断之外——冻结后功率为 0，写在里面就永远进不去了。 */
     if (isConnected() && !reconnecting && performance.now() - off8Stamp > 15000) {
