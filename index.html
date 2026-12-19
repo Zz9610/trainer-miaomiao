@@ -485,6 +485,10 @@
       <label>年龄 <input id="setAge" type="number" min="10" max="90" step="1" value="35"> 岁</label>
       <label>性别 <select id="setSex"><option value="m">男</option><option value="f">女</option></select></label>
       <label>FTP <input id="setFtp" type="number" min="50" max="600" step="1" value="220"> W</label>
+      <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="setAutoAcc" checked style="width:16px;height:16px;accent-color:var(--accent)">
+        自动连接已记住的心率计 / 踏频计
+      </label>
     </div>
     <div class="foot">体重用于功率体重比（W/kg）与路线模拟的速度计算；FTP 用于 IF / TSS。</div>
     <div class="hbtns">
@@ -1914,6 +1918,14 @@ async function importPlanFile(file) {
   }
 }
 
+$("setAutoAcc").onchange = () => {
+  const on = $("setAutoAcc").checked;
+  LS.setItem("trainer.autoacc.v1", on ? "1" : "0");
+  add("INFO", "自动连接配件：" + (on ? "开" : "关"));
+  tip(on ? "已开启：连接骑行台后会自动连上心率计/踏频计。"
+         : "已关闭：心率计/踏频计需要手动点按钮连接（骑行台不受影响）。");
+};
+
 $("btnPlanStart").onclick = () => startPlan();
 $("btnPlanSkip").onclick = () => ftpSkipNow();
 $("btnPlanStop").onclick = () => { stopPlan(false); add("OK", "训练计划已停止"); };
@@ -2164,9 +2176,14 @@ async function nativeConnectCad(addr) {
 
 let autoConnecting = false;
 
+function autoAccEnabled() {
+  try { return LS.getItem("trainer.autoacc.v1") !== "0"; } catch (e) { return true; }
+}
+
 /* 尝试把记住的心率计 / 踏频计自动连上；失败不打扰，只记一条 INFO */
 async function autoConnectAccessories() {
   if (!NATIVE || autoConnecting) return;
+  if (!autoAccEnabled()) return;
   autoConnecting = true;
   try {
     const saved = getSavedDevices();
@@ -3494,6 +3511,7 @@ function drawSeries(cv, series) {
   add("INFO", `资料：${profile.weight} kg，FTP ${profile.ftp} W　历史记录 ${loadRides().length} 条`);
   if (getSavedDevices().trainer) add("INFO", "已记住上次的骑行台，点「连接」可直接重连，无需再搜索");
   add("INFO", "页面就绪。先连接骑行台。");
+  $("setAutoAcc").checked = autoAccEnabled();
   await restoreConnection();
   await autoConnectAccessories();
   offerRecovery();
