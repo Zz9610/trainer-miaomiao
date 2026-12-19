@@ -2051,8 +2051,18 @@ async function restoreConnection() {
     $("btnPlanStart").disabled = !plan.length || !isConnected();
     openEvents();
     await listenAll();
+    /* 恢复连接后必须重新走一遍激活序列：后端连接还在，
+       但设备可能已退出工作模式（off8=0、功率 0）。 */
+    setStatus("正在激活…", "busy");
+    const ok = await activate();
+    if (!ok) {
+      setStatus("激活失败", "err");
+      tip("已恢复连接但激活失败，请点「重新激活」或「连接骑行台」重试。");
+      add("ERR", "恢复连接后激活失败");
+      return;
+    }
     setStatus("已就绪", "on");
-    add("OK", "已恢复连接：" + trainerName + "（服务端仍连着，无需重新搜索）");
+    add("OK", "已恢复连接：" + trainerName + "（已重新激活）");
     tip("已恢复与 " + trainerName + " 的连接，可以直接点「开始」或「开始测试」。");
   } catch (e) {
     add("INFO", "恢复连接检查失败：" + ((e && e.message) || e));
