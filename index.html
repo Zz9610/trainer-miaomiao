@@ -579,6 +579,7 @@ let hrBound = false, cadBound = false;
 let crankRev = null, crankTime = null;
 let cadStamp = 0;                 // 最后一次收到踏频数据的时间
 let badOff8Ticks = 0;             // 踏频在转但骑行台 off8 持续为 0 的秒数
+let zeroPowerTicks = 0;           // 之前有功率、现在功率 0 但踏频仍在转的秒数（冻结检测）
 let chain = Promise.resolve();
 const records = [];
 
@@ -1373,25 +1374,35 @@ function tick1s() {
       }
     }
     /* 诊断：踏频在转，但骑行台 off8 一直为 0 → 设备没有进入测量状态 */
-    if (lastOff8Val === 0 && cadNow !== null && cadNow > 20) {
+    if (!hasPoweredOnce && lastOff8Val === 0 && cadNow !== null && cadNow > 20) {
       badOff8Ticks++;
       if (badOff8Ticks === 15) {
-        add("ERR", "踏频在转但骑行台 off8 一直为 0（未进入测量状态）。请点「重新激活」，或给骑行台断电重启。");
-        tip("骑行台没有输出运动数据（off8=0）。请点「重新激活」，或断电重启骑行台。");
+        add("ERR", "踏频在转但骑行台 off8 一直为 0 且没有功率（未进入测量状态）。请点「重新激活」，或给骑行台断电重启。");
+        tip("骑行台没有输出运动数据（off8=0、功率 0）。请点「重新激活」，或断电重启骑行台。");
       }
-    } else if (lastOff8Val !== 0) {
+    } else if (lastOff8Val !== 0 || powerNow > 0) {
       badOff8Ticks = 0;
     }
 
-    /* 看门狗：off8 停止变化说明设备"停止测量"。
-       注意必须放在功率判断之外——冻结后功率为 0，写在里面就永远进不去了。 */
+    /* 看门狗（旧固件，off8 会变）：off8 停在 10000~19000 的高位不动 → 冻结 */
     if (isConnected() && !reconnecting && performance.now() - off8Stamp > 15000) {
       off8Stamp = performance.now();
-      /* 只有"踩踏中冻结"才算异常：off8 停在 10000~19000 的高位不动。
-         停车休息时 off8 会回落到静止值（约 3900），属于正常状态，不能触发重连。 */
       if (lastOff8Val !== null && lastOff8Val >= 5000) {
         handleFreeze();
       }
+    }
+
+    /* 冻结检测（新固件，off8 一直接近 0 不再变化）：
+       之前有功率 → 现在功率持续为 0，但踏频仍在转（人还在踩）→ 判定设备停止测量。
+       正常停车休息时踏频会掉到 0，不会误触发。 */
+    if (hasPoweredOnce && powerNow === 0 && cadNow !== null && cadNow > 20) {
+      zeroPowerTicks++;
+      if (zeroPowerTicks >= 10) {
+        zeroPowerTicks = 0;
+        handleFreeze();
+      }
+    } else if (powerNow > 0) {
+      zeroPowerTicks = 0;
     }
   }
   /* 暂停提醒：running 但已停止踩踏（recActive=false 且空闲 >=3 秒） */
