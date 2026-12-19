@@ -181,6 +181,13 @@ class BleGateway:
             self.emit({"type": "notify", "address": address, "uuid": u,
                        "data": bytes(data).hex()})
 
+        # bleak 的 start_notify 在 WinRT 上 add_value_changed 会「累加」handler，
+        # 重复订阅会让同一通知被派发 N 次（日志里出现过 7 次重复）。
+        # 先 stop_notify 移除旧 handler，再重新订阅，保证只有一个回调。
+        try:
+            await c.stop_notify(uuid)
+        except Exception:
+            pass
         await c.start_notify(uuid, cb)
         return True
 
